@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # H200 진입점 (gpu-request 이슈의 실행 명령 한 줄) — DepthVLM-4B 의 읽기 전용 기하 토큰 ablation (논문 표 2 · 부록 표 S3) 세 판. 판마다 작업 하나, GPU 1 장.
-#   bash run.sh check  [LINKS=…]          1–2 분: 파이썬 · GPU · CPU · RAM · 여유 공간 · 외부 접속 · LINKS 목록. 설치 안 함
-#   bash run.sh smoke  LINKS=…            세 판의 흐름을 아주 작게 끝까지 (학습 순서 몇 줄 · 평가 세트마다 2 장) — 환경 · 코드 · 데이터 · 가중치 · 학습 · 평가 · 표
-#   bash run.sh run1   LINKS=…            판 1  토큰 없이 DepthVLM 의 헤드만 다시 학습 · 정답만 · 1 배 (373,899 장) → 평가 6 세트
-#   bash run.sh run2   LINKS=…            판 2  기하 토큰 · 정답만 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
-#   bash run.sh run3   LINKS=…            판 3  기하 토큰 · 정답 + 무라벨 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
+#   bash run.sh check  [DATA_REPO=… DATA_TOKEN=…]   1–2 분: 파이썬 · GPU · CPU · RAM · 여유 공간 · 외부 접속 · 판마다 받을 조각이 다 있는지. 설치 안 함
+#   bash run.sh smoke  DATA_REPO=… DATA_TOKEN=…     세 판의 흐름을 아주 작게 끝까지 (학습 순서 몇 줄 · 평가 세트마다 2 장) — 환경 · 코드 · 데이터 · 가중치 · 학습 · 평가 · 표
+#   bash run.sh run1   DATA_REPO=… DATA_TOKEN=…     판 1  토큰 없이 DepthVLM 의 헤드만 다시 학습 · 정답만 · 1 배 (373,899 장) → 평가 6 세트
+#   bash run.sh run2   DATA_REPO=… DATA_TOKEN=…     판 2  기하 토큰 · 정답만 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
+#   bash run.sh run3   DATA_REPO=… DATA_TOKEN=…     판 3  기하 토큰 · 정답 + 무라벨 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
 # KEY=값 (이슈 한 줄 명령에는 환경 변수를 못 넣으므로 인자로):
-#   LINKS=<Drive 파일 ID>  데이터 조각을 받을 곳의 목록 파일. 데이터와 받는 주소는 저장소에 없다 — 이 값은 실행 명령에만 적는다 (/app/data 에 조각이 있으면 없어도 됨)
+#   DATA_REPO=<계정>/<저장소> DATA_TOKEN=<읽기 전용 토큰>  데이터 조각을 Hugging Face 의 **비공개** 데이터 저장소에서 받는다 (Drive 의 하루 받기 한도 때문에 옮김).
+#     두 값은 실행 명령에만 적는다 — 저장소 · 화면 · 기록 · 결과 어디에도 남기지 않고, 받기 · check 단계에만 환경 변수 (DV_HF_REPO · DV_HF_TOKEN) 로 넘긴다
+#   LINKS=<Drive 파일 ID>  (예전 길) 데이터 조각을 받을 Google Drive 목록 파일. /app/data 에 조각이 있으면 둘 다 없어도 됨
 #   WORKERS=8 (학습 사진을 읽는 작업자 수)  EVAL_WORKERS=3  STALL_MIN=60 (로그가 이만큼 그대로면 멈춘 것으로 보고 끔)  PROGRESS_SEC=1800  RETRY=2 (학습이 죽으면 last.pt 에서 다시)
 #   CKPT=keep|none  학습한 가중치 (final.pt) 를 results.zip 에 넣을지 (기본 keep — 평가를 다시 할 수 있게)   JOB=<결과 폴더 이름>
 #   (로컬 시험) WORK=<작업 폴더>  PY=<쓸 파이썬>  APP_ROOT=<가짜 /app>  DATA_DIR=<조각이 있는 폴더>  HF_DIR=<HF 캐시>
 # 경로 (H200): /app/scratch/depthvlm_abl = 작업 폴더 (환경 · 캐시 · 코드 · 데이터 · 체크포인트) — 그 안의 home/ 를 HOME 으로 삼아 코드의 ~/data · ~/checkpoints · ~/code 가 맞게 한다.
-#   /app/output/<작업>/ = 결과만: logs/ · runs/ · ckpt/ · results.zip
+#   /app/output/<작업>/ = 결과만: logs/ · runs/ (학습 기록 · 사진별 평가 · 표) · ckpt/ (학습한 가중치) · results.zip (이것들을 묶은 것)
+#   H200 의 기본 작업 폴더는 끝날 때 (실패해도) 통째로 지운다 — 풀어 둔 데이터가 서버에 남지 않게 (서버도 작업 공간을 지우지만 한 번 더). WORK= 를 준 로컬 시험은 안 지운다.
 # 화면 출력 = 짧은 요약 (앞 150 줄 + 끝 50 줄) — 결과 표가 늘 끝에 오게. 이름과 숫자만 찍는다 (이슈 댓글은 공개).
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1
@@ -20,7 +23,7 @@ MODE=${1:-}
 [ $# -gt 0 ] && shift
 MODES="check smoke run1 run2 run3"
 [[ " $MODES " == *" $MODE "* ]] && [ -n "$MODE" ] || { echo "!!! 모드: ${MODES// / | } (받은 값: '$MODE'). 사용법은 run.sh 맨 위"; exit 2; }
-KEYS="LINKS WORKERS EVAL_WORKERS STALL_MIN PROGRESS_SEC RETRY CKPT JOB WORK PY APP_ROOT DATA_DIR HF_DIR"
+KEYS="LINKS DATA_REPO DATA_TOKEN WORKERS EVAL_WORKERS STALL_MIN PROGRESS_SEC RETRY CKPT JOB WORK PY APP_ROOT DATA_DIR HF_DIR"
 for k in $KEYS; do unset "$k"; done
 for a in "$@"; do
   k=${a%%=*}
@@ -31,6 +34,11 @@ INT='^[0-9]+$'; NAME='^[A-Za-z0-9_.+-]+$'
 chk() { [ -z "${!1:-}" ] || [[ ${!1} =~ $2 ]] || { echo "!!! $1=${!1} — 형식이 맞지 않음"; exit 2; }; }
 chk WORKERS "$INT"; chk EVAL_WORKERS "$INT"; chk STALL_MIN "$INT"; chk PROGRESS_SEC "$INT"; chk RETRY "$INT"; chk JOB "$NAME"
 [ -z "${LINKS:-}" ] || [[ $LINKS =~ ^[A-Za-z0-9_-]{20,80}$ ]] || { echo "!!! LINKS — Drive 파일 ID 꼴이 아님"; exit 2; }
+[ -z "${DATA_REPO:-}${DATA_TOKEN:-}" ] || { [[ ${DATA_REPO:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$ ]] && [[ ${DATA_TOKEN:-} =~ ^hf_[A-Za-z0-9]{20,100}$ ]]; } \
+  || { echo "!!! DATA_REPO (<계정>/<저장소>) · DATA_TOKEN (hf_…) — 꼴이 맞지 않음. 둘 다 줘야 한다 (값은 찍지 않는다)"; exit 2; }
+unset DV_HF_REPO DV_HF_TOKEN                                      # 받기 · check 단계에만 잠깐 넘기는 값 (hf_on · hf_off). 인자로 준 것만 쓴다
+hf_on()  { [ -z "${DATA_REPO:-}" ] || export DV_HF_REPO=$DATA_REPO DV_HF_TOKEN=$DATA_TOKEN; }
+hf_off() { unset DV_HF_REPO DV_HF_TOKEN; }
 case ${CKPT:-keep} in keep|none) ;; *) echo "!!! CKPT = keep | none"; exit 2;; esac
 WORKERS=${WORKERS:-8}; EVAL_WORKERS=${EVAL_WORKERS:-3}; STALL_MIN=${STALL_MIN:-60}; PROGRESS_SEC=${PROGRESS_SEC:-1800}; RETRY=${RETRY:-2}; CKPT=${CKPT:-keep}
 PY=${PY:-}; DATA_DIR=${DATA_DIR:-}; LINKS=${LINKS:-}
@@ -39,8 +47,9 @@ STALL=$((STALL_MIN * 60))
 # ───────────────────────── 경로 ─────────────────────────
 APP=${APP_ROOT:-/app}
 if [ -d "$APP" ]; then H200=1; else H200=0; fi
+CLEAN=0                                                           # 1 = 끝날 때 작업 폴더를 통째로 지움 (H200 의 기본 작업 폴더일 때만)
 if [ -n "${WORK:-}" ]; then OUTROOT=$WORK/output
-elif [ $H200 = 1 ]; then WORK=$APP/scratch/depthvlm_abl; OUTROOT=$APP/output
+elif [ $H200 = 1 ]; then WORK=$APP/scratch/depthvlm_abl; OUTROOT=$APP/output; CLEAN=1
 else WORK=$REPO/.work; OUTROOT=$REPO/results; fi
 [ $H200 = 1 ] && [ -z "${APP_ROOT:-}" ] && OUTROOT=$APP/output
 mkdir -p "$WORK" || { echo "!!! 작업 폴더를 못 만듦"; exit 1; }
@@ -58,7 +67,13 @@ exec > >(tee -a "$CONSOLE" | awk -v HL=150 -v HC=40000 -v TL=50 -v W=400 '
 TEE=$!
 CUR=""; STOP=0; T_START=$(date +%s)
 finish() {
-  local rc=$?
+  local rc=$? t0 w
+  w=$(realpath -m "$WORK")
+  if [ "$CLEAN" = 1 ] && [ -d "$w" ] && [[ $(realpath -m "$OUTJ") != "$w"/* ]]; then   # 결과 폴더는 작업 폴더 밖이어야 지운다
+    t0=$(date +%s)
+    rm -rf --one-file-system -- "${w:?}" 2>/dev/null
+    echo "[run] 작업 폴더를 지움 (풀어 둔 데이터 · 받은 묶음 · 환경 · 체크포인트) — $(( $(date +%s) - t0 )) 초 · $([ -e "$w" ] && echo '!!! 일부가 남음' || echo '남은 것 없음')"
+  fi
   echo "[run] $(date '+%F %T') 끝 — 모드 $MODE, 종료 코드 $rc, $(( ($(date +%s) - T_START) / 60 )) 분. 결과 $OUTJ"
   exec >&- 2>&-
   wait "$TEE" 2>/dev/null   # H200 의 bash 5.1 은 인자 없는 wait 가 tee 까지 기다려 멈춘다 → PID 를 준다
@@ -76,7 +91,8 @@ STATE=$WORK/state; mkdir -p "$HOMEW" "$STATE"
 under() { local p q; p=$(realpath -m "$1"); q=$(realpath -m "$2"); [ "$p" = "$q" ] || [[ $p == "$q"/* ]]; }
 under "$WORK" "$OUTROOT" && { echo "!!! 작업 폴더가 결과 경로 아래 — 중단"; exit 2; }
 echo "[run] $(date '+%F %T') 모드 $MODE · $([ $H200 = 1 ] && echo "H200 ($APP)" || echo 로컬) · 커밋 $(git rev-parse --short HEAD 2>/dev/null || echo '?')" \
-     "· 작업 폴더 여유 $(df -h "$WORK" 2>/dev/null | awk 'NR==2 {print $4}') · 결과 $OUTJ"
+     "· 작업 폴더 여유 $(df -h "$WORK" 2>/dev/null | awk 'NR==2 {print $4}') · 결과 $OUTJ" \
+     "· 데이터 = $([ -n "${DATA_REPO:-}" ] && echo 'Hugging Face' || { [ -n "$LINKS" ] && echo 'Google Drive' || echo '/app/data · DATA_DIR 만'; })$([ "$CLEAN" = 1 ] && echo ' · 끝나면 작업 폴더 지움')"
 [ "$MODE" = check ] || echo "[run] WORKERS=$WORKERS · EVAL_WORKERS=$EVAL_WORKERS · STALL_MIN=$STALL_MIN · RETRY=$RETRY · CKPT=$CKPT"
 
 # ───────────────────────── 단계 실행기: 멈춤 감지 ─────────────────────────
@@ -195,7 +211,11 @@ data_step() {  # 판 이름 (smoke | run1 | run2 | run3)
   local s=(--search)
   [ -d "$APP/data" ] && s+=("$APP/data")
   [ -n "$DATA_DIR" ] && s+=("$DATA_DIR")
+  hf_on                                                           # 받는 동안에만 저장소 이름 · 토큰을 넘긴다 (학습 · 평가 단계에는 안 감)
   run_step data "$LOGS/data.log" show "$SYSPY" -I -B -u setup/get_data.py --kind "$1" --dest "$HOMEW" --dl "$WORK/dl" ${LINKS:+--links "$LINKS"} "${s[@]}"
+  local rc=$?
+  hf_off
+  return $rc
 }
 
 # ───────────────────────── 학습 · 평가 ─────────────────────────
@@ -256,7 +276,7 @@ PY
 fail() { echo "!!! [$MODE] $1"; zip_results; exit 1; }
 
 case "$MODE" in
-  check) "$SYSPY" -I -B setup/check.py box --app "$APP" --work "$WORK" ${LINKS:+--links "$LINKS"};;
+  check) hf_on; "$SYSPY" -I -B setup/check.py box --app "$APP" --work "$WORK" ${LINKS:+--links "$LINKS"}; rc=$?; hf_off; exit $rc;;
   smoke)
     setup_all || fail "준비 실패"
     data_step smoke || fail "데이터 실패"
