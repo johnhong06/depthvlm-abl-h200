@@ -1,7 +1,8 @@
 {
  "smoke": {
   "runs": [
-   "smoke"
+   "smoke",
+   "mixsmoke"
   ],
   "parts": [
    {
@@ -19,7 +20,10 @@
    "smoke",
    "run1",
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix",
+   "mixsmoke"
   ],
   "parts": [
    {
@@ -36,7 +40,9 @@
   "runs": [
    "run1",
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix"
   ],
   "parts": [
    {
@@ -52,7 +58,9 @@
  "lab_gt16": {
   "runs": [
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix"
   ],
   "parts": [
    {
@@ -69,7 +77,9 @@
   "runs": [
    "run1",
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix"
   ],
   "parts": [
    {
@@ -101,7 +111,9 @@
   "runs": [
    "run1",
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix"
   ],
   "parts": [
    {
@@ -136,7 +148,9 @@
   "runs": [
    "run1",
    "run2",
-   "run3"
+   "run3",
+   "mix0",
+   "mix"
   ],
   "parts": [
    {
@@ -175,7 +189,8 @@
  },
  "unl_a": {
   "runs": [
-   "run3"
+   "run3",
+   "mix"
   ],
   "parts": [
    {
@@ -232,5 +247,22 @@
   ],
   "n_files": 747798,
   "bytes": 29820254780
+ },
+ "mixmeta": {
+  "runs": [
+   "mix0",
+   "mix",
+   "mixsmoke"
+  ],
+  "parts": [
+   {
+    "file": "mixmeta_00.tar",
+    "size": 35983360,
+    "sha256": "cf64d10beee32c218d90c1df6b6e7a9f6432ef85cd2650448fa7129e894604c4",
+    "n_files": 14
+   }
+  ],
+  "n_files": 14,
+  "bytes": 35968288
  }
 }

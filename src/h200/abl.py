@@ -6,7 +6,8 @@
   eval_head  판 1 의 평가 6 세트 — cb2_eval6.run 과 같은 사진 · 입력 · 채점. 토큰이 없어 하늘 판정이 없으므로 배율 헤드로 합친 값 (_S · _O) 은 하늘 없이 —
              표 2 의 SILog 는 배율과 무관 (사진마다 상수 배를 곱해도 같다)
   table      평가 결과 (v2runs/<tag>/eval6_per_image.csv) → 세트별 SILog 평균 (표 2 꼴)
-1 단계와 판 2 · 3 의 평가는 run.sh 가 원래 스크립트 (cb4_abl.py s1 · cb3_stage2.py eval6) 를 그대로 부른다.
+  s1         무라벨 비중 실험 (run.sh mix) 의 1 단계 — cb4_abl.py s1 과 같은 흐름에 --seed 만 더함 (s2 도 --seed 를 받음: 시작값 씨앗 1111 + seed)
+판 2 · 3 의 1 단계와 평가는 run.sh 가 원래 스크립트 (cb4_abl.py s1 · cb3_stage2.py eval6) 를 그대로 부른다.
 """
 import argparse
 import json
@@ -43,6 +44,31 @@ def gt_only_patch(S1):
     S1.stage1_loss = gt_only_loss
 
 
+def seed_patch(S1, seed):
+    """씨앗 (무라벨 비중 실험의 반복 판): 1 · 2 단계가 같이 읽는 시작값 씨앗 cb2_stage1.HP['seed'] (1111) 를 1111 + seed 로. 0 이면 그대로."""
+    if seed:
+        S1.HP["seed"] = 1111 + seed
+    return S1.HP["seed"]
+
+
+# ---------------------------------------------------------------- 1 단계 (무라벨 비중 실험)
+def cmd_s1(a):
+    """1 단계 (기하 토큰) — cb4_abl.py s1 과 같은 흐름 (cb3_stage1 · cb2_stage1 그대로, run.sh 의 stage1 과 같은 인자) 에 씨앗 (--seed) 만 더함."""
+    argv = ["train", "--arm", "read", "--stream", a.stream, "--tag", a.tag, "--inline", "--n_geo", "600", "--sets", "--workers", str(a.workers), "--resume"]
+    if a.limit:
+        argv += ["--limit", str(a.limit)]
+    if a.all_lists:
+        argv.append("--all_lists")
+    sys.argv = sys.argv[:1] + argv                                   # cb3_stage1 이 import 때 --inline · --n_geo 를 읽는다
+    import cb3_stage1 as W
+    S1 = W.S1
+    if a.gt_only:
+        gt_only_patch(S1)
+    sd = seed_patch(S1, a.seed)
+    print(f"[h200 s1] {a.tag}: 학습 순서 {a.stream} · 라벨만 (선생 채움 끔) {a.gt_only} · 목록 a–d {a.all_lists} · 시작값 씨앗 {sd}", flush=True)
+    S1.main()
+
+
 # ---------------------------------------------------------------- 2 단계 (판 2 · 3)
 def cmd_s2(a):
     argv = ["train", "--read", a.read, "--tag", a.tag, "--stream", a.stream, "--inline", "--n_geo", "600", "--detail", "conv", "--workers", str(a.workers), "--resume"]
@@ -58,7 +84,8 @@ def cmd_s2(a):
     S2.val_line = lambda df: "검증 건너뜀 (H200 — 검증 700 장은 올리지 않음, 학습된 모델과 무관)"
     if a.gt_only:
         gt_only_patch(S2.S1)
-    print(f"[h200 s2] {a.tag}: 학습 순서 {a.stream} · 토큰 {a.read} · 라벨만 (선생 채움 끔) {a.gt_only} · 목록 a–d {a.all_lists}", flush=True)
+    sd = seed_patch(S2.S1, a.seed)
+    print(f"[h200 s2] {a.tag}: 학습 순서 {a.stream} · 토큰 {a.read} · 라벨만 (선생 채움 끔) {a.gt_only} · 목록 a–d {a.all_lists} · 시작값 씨앗 {sd}", flush=True)
     S2.main()
 
 
@@ -257,7 +284,7 @@ def cmd_table(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("s2", "head", "eval_head", "table"))
+    ap.add_argument("cmd", choices=("s1", "s2", "head", "eval_head", "table"))
     ap.add_argument("--tag", required=True)
     ap.add_argument("--stream", default="")
     ap.add_argument("--read", default="")
@@ -271,12 +298,13 @@ def main():
     ap.add_argument("--models", default="orig,prop_S,ctrl_S")
     ap.add_argument("--title", default="")
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--seed", type=int, default=0, help="s1 · s2: 0 = 그대로 (1111), n = 1111 + n (반복 판)")
     a = ap.parse_args()
     path_setup()
     import resource                                                  # 작업자가 넘기는 텐서마다 파일 번호를 하나씩 쓴다 (cb2_stage2.main 과 같게)
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (65536 if hard == resource.RLIM_INFINITY else min(hard, 65536), hard))
-    dict(s2=cmd_s2, head=cmd_head, eval_head=cmd_eval_head, table=cmd_table)[a.cmd](a)
+    dict(s1=cmd_s1, s2=cmd_s2, head=cmd_head, eval_head=cmd_eval_head, table=cmd_table)[a.cmd](a)
 
 
 if __name__ == "__main__":

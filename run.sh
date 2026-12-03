@@ -5,12 +5,17 @@
 #   bash run.sh run1   DATA_REPO=… DATA_TOKEN=…     판 1  토큰 없이 DepthVLM 의 헤드만 다시 학습 · 정답만 · 1 배 (373,899 장) → 평가 6 세트
 #   bash run.sh run2   DATA_REPO=… DATA_TOKEN=…     판 2  기하 토큰 · 정답만 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
 #   bash run.sh run3   DATA_REPO=… DATA_TOKEN=…     판 3  기하 토큰 · 정답 + 무라벨 · 2 배 (1 단계 647,994 장 → 2 단계 99,804 장) → 평가 6 세트
+#   bash run.sh mixsmoke DATA_REPO=… DATA_TOKEN=…   무라벨 비중 실험의 흐름 시험 (작은 판 넷: 비중 0 % · 0 % 채움 끔 · 100 % · 67 % 씨앗 1 — 학습 몇 줄 · 평가 세트마다 2 장)
+#   bash run.sh mix PCT=0|33|67|100 [SEED=0|1] DATA_REPO=… DATA_TOKEN=…   무라벨 비중 실험 한 판 (판 4): 증류 사진 107,999 장 × 3 번 (323,997 장) 가운데 무라벨이 PCT %
+#        (33 · 67 = 1/3 · 2/3, 선생 채움 켬 — 방법 그대로) → 헤드 단계 = 정답 16,634 장 × 3 번 (모든 판 같음) → 평가 6 세트. SEED=1 = 같은 사진 · 다른 순서 · 다른 시작값
 # KEY=값 (이슈 한 줄 명령에는 환경 변수를 못 넣으므로 인자로):
 #   DATA_REPO=<계정>/<저장소> DATA_TOKEN=<읽기 전용 토큰>  데이터 조각을 Hugging Face 의 **비공개** 데이터 저장소에서 받는다 (Drive 의 하루 받기 한도 때문에 옮김).
 #     두 값은 실행 명령에만 적는다 — 저장소 · 화면 · 기록 · 결과 어디에도 남기지 않고, 받기 · check 단계에만 환경 변수 (DV_HF_REPO · DV_HF_TOKEN) 로 넘긴다
 #   LINKS=<Drive 파일 ID>  (예전 길) 데이터 조각을 받을 Google Drive 목록 파일. /app/data 에 조각이 있으면 둘 다 없어도 됨
 #   WORKERS=8 (학습 사진을 읽는 작업자 수)  EVAL_WORKERS=3  STALL_MIN=60 (로그가 이만큼 그대로면 멈춘 것으로 보고 끔)  PROGRESS_SEC=1800  RETRY=2 (학습이 죽으면 last.pt 에서 다시)
 #   CKPT=keep|none  학습한 가중치 (final.pt) 를 results.zip 에 넣을지 (기본 keep — 평가를 다시 할 수 있게)   JOB=<결과 폴더 이름>
+#   PCT=0|33|67|100  SEED=0|1  (mix 만) 증류의 무라벨 비중 · 반복 판 씨앗 (0 = 시작값 씨앗 1111 그대로, 1 = 1112 + 다른 학습 순서)
+#   FILL=1|0  (mix 만, 기본 1) 정답 사진의 빈 칸을 선생으로 채움 (방법 그대로) / 0 = 끔 (정답 그대로 — 1 · 2 단계 모두, PCT=0 에서만. PCT=0 SEED=0 FILL=0 = 로컬 정답만 판과 같은 설정)
 #   (로컬 시험) WORK=<작업 폴더>  PY=<쓸 파이썬>  APP_ROOT=<가짜 /app>  DATA_DIR=<조각이 있는 폴더>  HF_DIR=<HF 캐시>
 # 경로 (H200): /app/scratch/depthvlm_abl = 작업 폴더 (환경 · 캐시 · 코드 · 데이터 · 체크포인트) — 그 안의 home/ 를 HOME 으로 삼아 코드의 ~/data · ~/checkpoints · ~/code 가 맞게 한다.
 #   /app/output/<작업>/ = 결과만: logs/ · runs/ (학습 기록 · 사진별 평가 · 표) · ckpt/ (학습한 가중치) · results.zip (이것들을 묶은 것)
@@ -21,9 +26,9 @@ cd "$(dirname "$0")" || exit 1
 REPO=$PWD
 MODE=${1:-}
 [ $# -gt 0 ] && shift
-MODES="check smoke run1 run2 run3"
+MODES="check smoke run1 run2 run3 mixsmoke mix"
 [[ " $MODES " == *" $MODE "* ]] && [ -n "$MODE" ] || { echo "!!! 모드: ${MODES// / | } (받은 값: '$MODE'). 사용법은 run.sh 맨 위"; exit 2; }
-KEYS="LINKS DATA_REPO DATA_TOKEN WORKERS EVAL_WORKERS STALL_MIN PROGRESS_SEC RETRY CKPT JOB WORK PY APP_ROOT DATA_DIR HF_DIR"
+KEYS="LINKS DATA_REPO DATA_TOKEN WORKERS EVAL_WORKERS STALL_MIN PROGRESS_SEC RETRY CKPT JOB WORK PY APP_ROOT DATA_DIR HF_DIR PCT SEED FILL"
 for k in $KEYS; do unset "$k"; done
 for a in "$@"; do
   k=${a%%=*}
@@ -40,6 +45,10 @@ unset DV_HF_REPO DV_HF_TOKEN                                      # 받기 · ch
 hf_on()  { [ -z "${DATA_REPO:-}" ] || export DV_HF_REPO=$DATA_REPO DV_HF_TOKEN=$DATA_TOKEN; }
 hf_off() { unset DV_HF_REPO DV_HF_TOKEN; }
 case ${CKPT:-keep} in keep|none) ;; *) echo "!!! CKPT = keep | none"; exit 2;; esac
+if [ "$MODE" = mix ]; then case ${PCT:-} in 0|33|67|100) ;; *) echo "!!! mix 는 PCT=0|33|67|100 (증류 사진 가운데 무라벨 비중 %)"; exit 2;; esac; fi
+SEED=${SEED:-0}; case $SEED in 0|1) ;; *) echo "!!! SEED = 0 | 1"; exit 2;; esac
+FILL=${FILL:-1}; case $FILL in 0|1) ;; *) echo "!!! FILL = 0 | 1"; exit 2;; esac
+[ "$MODE" = mix ] && [ "$FILL" = 0 ] && [ "$PCT" != 0 ] && { echo "!!! FILL=0 (선생 채움 끔) 은 PCT=0 에서만 — 무라벨 사진의 목표는 선생뿐이라 채움을 끄면 배울 것이 없음"; exit 2; }
 WORKERS=${WORKERS:-8}; EVAL_WORKERS=${EVAL_WORKERS:-3}; STALL_MIN=${STALL_MIN:-60}; PROGRESS_SEC=${PROGRESS_SEC:-1800}; RETRY=${RETRY:-2}; CKPT=${CKPT:-keep}
 PY=${PY:-}; DATA_DIR=${DATA_DIR:-}; LINKS=${LINKS:-}
 STALL=$((STALL_MIN * 60))
@@ -54,7 +63,9 @@ else WORK=$REPO/.work; OUTROOT=$REPO/results; fi
 [ $H200 = 1 ] && [ -z "${APP_ROOT:-}" ] && OUTROOT=$APP/output
 mkdir -p "$WORK" || { echo "!!! 작업 폴더를 못 만듦"; exit 1; }
 WORK=$(cd "$WORK" && pwd)
-JOB=${JOB:-${MODE}_$(date +%m%d_%H%M%S)}
+NF=""; [ "$FILL" = 0 ] && NF=nf                                   # 판 · 결과 폴더 이름에 붙는 '채움 끔' 표시
+JOBN=$MODE; [ "$MODE" = mix ] && JOBN=mix${PCT}s${SEED}${NF}
+JOB=${JOB:-${JOBN}_$(date +%m%d_%H%M%S)}
 OUTJ=$OUTROOT/$JOB; LOGS=$OUTJ/logs
 mkdir -p "$LOGS" || { echo "!!! 결과 폴더를 못 만듦: $OUTJ"; exit 1; }
 CONSOLE=$LOGS/console.log
@@ -242,7 +253,11 @@ stage1() {  # 태그 학습순서 [--gt_only] [--all_lists]
   with_retry "1 단계 $tag" "$tag" "$TPY" -I -B -u src/coarse_branch/cb4_abl.py s1 $g train --arm read --stream "$st" --tag "$tag" --inline --n_geo 600 $al \
     --sets --workers "$WORKERS" --resume
 }
-stage2() {  # 태그 학습순서 1단계태그 [--gt_only] [--all_lists]
+stage1s() {  # 태그 학습순서 씨앗 [--gt_only] — 무라벨 비중 실험의 1 단계 (abl.py s1 = cb4_abl.py s1 과 같은 흐름 + 씨앗). --gt_only 가 없으면 선생 채움 켬 (방법 그대로)
+  local tag=$1 st=$2 sd=$3; shift 3
+  with_retry "1 단계 $tag" "$tag" "$TPY" -I -B -u src/h200/abl.py s1 --tag "$tag" --stream "$st" --seed "$sd" --workers "$WORKERS" "$@"
+}
+stage2() {  # 태그 학습순서 1단계태그 [--gt_only] [--all_lists] [--seed N]
   local tag=$1 st=$2 s1=$3; shift 3
   with_retry "2 단계 $tag" "$tag" "$TPY" -I -B -u src/h200/abl.py s2 --tag "$tag" --stream "$st" --read "$CKD/$s1/final.pt" --workers "$WORKERS" "$@"
 }
@@ -314,5 +329,27 @@ case "$MODE" in
     stage2 h3 abl_s2_x2 h3_s1 --all_lists || fail "판 3 2 단계 실패"
     eval_tok h3 h3_s1 || fail "판 3 평가 실패"
     table h3 orig,prop_S,ctrl_S "판 3 — 토큰 · 정답 + 무라벨 · 2 배 (부록 표 S3, prop_S 가 토큰 판)" || fail "판 3 표 실패"
+    zip_results;;
+  mixsmoke)
+    setup_all || fail "준비 실패"
+    data_step mixsmoke || fail "데이터 실패"
+    for psf in 0:0:1 0:0:0 100:0:1 67:1:1; do                       # 비중:씨앗:채움 (0:0:0 = 정답만 · 채움 끔)
+      IFS=: read -r p s f <<< "$psf"; g=(); n=""; [ "$f" = 0 ] && { g=(--gt_only); n=nf; }
+      t=sm4p${p}s${s}${n}
+      stage1s "${t}_s1" "mixsmoke_s1_p${p}_s${s}" "$s" "${g[@]}" || fail "smoke 비중 ${p} % · 씨앗 ${s} · 채움 ${f} 1 단계 실패"
+      stage2 "$t" mixsmoke_s2 "${t}_s1" --seed "$s" "${g[@]}" --log_every 1 || fail "smoke 비중 ${p} % · 채움 ${f} 2 단계 실패"
+      eval_tok "$t" "${t}_s1" --limit 2 || fail "smoke 비중 ${p} % · 채움 ${f} 평가 실패"
+      table "$t" orig,prop_S,ctrl_S "smoke 무라벨 비중 ${p} % · 씨앗 ${s} · 선생 채움 $([ "$f" = 1 ] && echo 켬 || echo 끔)" --smoke || fail "smoke 비중 ${p} % 표 실패"
+    done
+    zip_results;;
+  mix)
+    setup_all || fail "준비 실패"
+    data_step "$([ "$PCT" = 0 ] && echo mix0 || echo mix)" || fail "데이터 실패"
+    g=(); [ "$FILL" = 0 ] && g=(--gt_only)
+    t=h4p${PCT}s${SEED}${NF}
+    stage1s "${t}_s1" "mix_s1_p${PCT}_s${SEED}" "$SEED" "${g[@]}" || fail "1 단계 실패"
+    stage2 "$t" mix_s2 "${t}_s1" --seed "$SEED" "${g[@]}" || fail "2 단계 실패"
+    eval_tok "$t" "${t}_s1" || fail "평가 실패"
+    table "$t" orig,prop_S,ctrl_S "무라벨 비중 ${PCT} % · 씨앗 ${SEED} · 선생 채움 $([ "$FILL" = 1 ] && echo 켬 || echo 끔) — 증류 107,999 장 × 3 번 · 헤드 단계 정답 16,634 장 × 3 · prop_S 가 토큰 판" || fail "표 실패"
     zip_results;;
 esac

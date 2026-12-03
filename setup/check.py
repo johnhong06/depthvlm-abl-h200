@@ -44,7 +44,7 @@ def box(a):
             u = shutil.disk_usage(q)
             print(f"[check] {name} {p}: 여유 {gib(u.free)} / 전체 {gib(u.total)}", flush=True)
     need = json.load(open(os.path.join(HERE, "data.json")))
-    for kind in ("smoke", "run1", "run2", "run3"):
+    for kind in ("smoke", "run1", "run2", "run3", "mixsmoke", "mix0", "mix"):
         tot = sum(p["size"] for s in need.values() if kind in s["runs"] for p in s["parts"])
         print(f"[check] 판 {kind} 이 받는 데이터 {gib(tot)} (풀면 같은 크기 · 받는 동안 조각 하나 8 GB 가 더)", flush=True)
     d = os.path.join(a.app, "data")
@@ -110,7 +110,7 @@ def hf_report(need, hf):
         with r:
             state[f] = "" if (r.headers.get("Content-Range") or "").endswith("/" + str(size)) else "크기가 목록과 다름"
     lines = []
-    for kind in ("smoke", "run1", "run2", "run3"):
+    for kind in ("smoke", "run1", "run2", "run3", "mixsmoke", "mix0", "mix"):
         fs = sorted({p["file"] for s in need.values() if kind in s["runs"] for p in s["parts"]})
         bad = [f for f in fs if state[f]]
         lines.append(f"[check] Hugging Face 판 {kind}: 조각 {len(fs)} 개 " + ("모두 있음 (크기 맞음)" if not bad else

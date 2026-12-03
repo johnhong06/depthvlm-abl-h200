@@ -13,7 +13,7 @@
 다 풀린 조각은 <dest>/.packs/<조각> 에 표시 (같은 작업 안에서 다시 부르면 건너뜀). 받은 tar 는 풀고 나서 바로 지운다.
 화면에 주소 · 파일 ID · 저장소 이름 · 토큰을 찍지 않는다. 표준 라이브러리만 쓴다.
 
-사용: python3 setup/get_data.py --kind smoke|run1|run2|run3 --dest <HOME> --dl <받을 폴더> [--search /app/data] [--links <Drive 파일 ID>]
+사용: python3 setup/get_data.py --kind smoke|run1|run2|run3|mixsmoke|mix0|mix --dest <HOME> --dl <받을 폴더> [--search /app/data] [--links <Drive 파일 ID>]
       python3 setup/get_data.py --kind run3 --list      # 받을 묶음 · 크기만
 """
 import argparse
@@ -221,7 +221,7 @@ def needed(kind):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kind", choices=["smoke", "run1", "run2", "run3"], required=True)
+    ap.add_argument("--kind", choices=["smoke", "run1", "run2", "run3", "mixsmoke", "mix0", "mix"], required=True)
     ap.add_argument("--dest", default="")
     ap.add_argument("--dl", default="")
     ap.add_argument("--search", nargs="*", default=[])
